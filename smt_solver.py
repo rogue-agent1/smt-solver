@@ -1,67 +1,55 @@
 #!/usr/bin/env python3
-"""smt_solver - SMT solver for linear integer arithmetic."""
-import argparse, re, sys
-from itertools import product
+"""Simple SMT solver (SAT + linear arithmetic theory) — zero-dep."""
 
-def parse_constraint(s):
-    """Parse 'x + 2*y <= 10' style constraints."""
-    s = s.strip()
-    for op in ["<=", ">=", "!=", "==", "<", ">", "="]:
-        if op in s:
-            left, right = s.split(op, 1)
-            return left.strip(), op if op != "=" else "==", right.strip()
-    return s, "==", "0"
+class LinearExpr:
+    def __init__(self, coeffs=None, const=0):
+        self.coeffs=coeffs or {}; self.const=const
+    def __add__(self, other):
+        if isinstance(other,(int,float)): return LinearExpr(dict(self.coeffs),self.const+other)
+        c=dict(self.coeffs)
+        for v,coeff in other.coeffs.items(): c[v]=c.get(v,0)+coeff
+        return LinearExpr(c,self.const+other.const)
+    def __sub__(self, other):
+        if isinstance(other,(int,float)): return LinearExpr(dict(self.coeffs),self.const-other)
+        c=dict(self.coeffs)
+        for v,coeff in other.coeffs.items(): c[v]=c.get(v,0)-coeff
+        return LinearExpr(c,self.const-other.const)
+    def __mul__(self, scalar):
+        return LinearExpr({v:c*scalar for v,c in self.coeffs.items()},self.const*scalar)
 
-def eval_expr(expr, assignment):
-    expr = expr.strip()
-    for var, val in sorted(assignment.items(), key=lambda x: -len(x[0])):
-        expr = expr.replace(var, str(val))
-    expr = re.sub(r"(\d+)\s*\*\s*(\d+)", lambda m: str(int(m.group(1))*int(m.group(2))), expr)
-    try: return eval(expr)
-    except: return None
+def Var(name): return LinearExpr({name:1})
 
-def check(constraints, assignment):
-    for left, op, right in constraints:
-        lv = eval_expr(left, assignment)
-        rv = eval_expr(right, assignment)
-        if lv is None or rv is None: return False
-        if op == "<=" and not (lv <= rv): return False
-        if op == ">=" and not (lv >= rv): return False
-        if op == "<" and not (lv < rv): return False
-        if op == ">" and not (lv > rv): return False
-        if op == "==" and not (lv == rv): return False
-        if op == "!=" and not (lv != rv): return False
-    return True
+class Constraint:
+    def __init__(self, expr, op, bound):
+        self.expr=expr; self.op=op; self.bound=bound
+    def check(self, assignment):
+        val=sum(c*assignment.get(v,0) for v,c in self.expr.coeffs.items())+self.expr.const
+        if self.op=="<=": return val<=self.bound
+        if self.op==">=": return val>=self.bound
+        if self.op=="==": return abs(val-self.bound)<1e-9
+        return False
 
-def solve(constraints, variables, domain=(-10, 10)):
-    lo, hi = domain
-    for vals in product(range(lo, hi+1), repeat=len(variables)):
-        assignment = dict(zip(variables, vals))
-        if check(constraints, assignment):
-            return assignment
+def solve_smt(variables, constraints, domain=range(-10,11)):
+    def backtrack(idx, assignment):
+        if idx==len(variables):
+            return all(c.check(assignment) for c in constraints)
+        var=variables[idx]
+        for val in domain:
+            assignment[var]=val
+            if all(c.check(assignment) for c in constraints if all(v in assignment for v in c.expr.coeffs)):
+                if backtrack(idx+1,assignment): return True
+        del assignment[var]; return False
+    assignment={}
+    if backtrack(0,assignment): return assignment
     return None
 
-def main():
-    p = argparse.ArgumentParser(description="SMT solver (linear integer arithmetic)")
-    p.add_argument("constraints", nargs="*", help="Constraints like 'x + y <= 10'")
-    p.add_argument("-v","--vars", help="Variables (comma-separated)")
-    p.add_argument("-r","--range", default="-10,10")
-    p.add_argument("--demo", action="store_true")
-    a = p.parse_args()
-    if a.demo:
-        raw = ["x + y <= 10", "x >= 3", "y >= 4", "x + 2*y >= 12"]
-        variables = ["x", "y"]
-    else:
-        raw = a.constraints
-        variables = a.vars.split(",") if a.vars else sorted(set(re.findall(r"[a-z]+", " ".join(raw))))
-    constraints = [parse_constraint(c) for c in raw]
-    lo, hi = map(int, a.range.split(","))
-    print(f"Variables: {variables}")
-    print(f"Constraints: {raw}")
-    result = solve(constraints, variables, (lo, hi))
+if __name__=="__main__":
+    x,y,z=Var("x"),Var("y"),Var("z")
+    constraints=[Constraint(x+y,"<=",10),Constraint(x-y,">=",2),Constraint(y+z,"==",7),Constraint(x,">=",0),Constraint(z,">=",0)]
+    result=solve_smt(["x","y","z"],constraints)
     if result:
-        print(f"\nSAT: {result}")
-    else:
-        print(f"\nUNSAT (in range [{lo},{hi}])")
-
-if __name__ == "__main__": main()
+        print(f"Solution: {result}")
+        for c in constraints:
+            val=sum(co*result[v] for v,co in c.expr.coeffs.items())+c.expr.const
+            print(f"  {val:.0f} {c.op} {c.bound}: {c.check(result)}")
+    else: print("No solution")

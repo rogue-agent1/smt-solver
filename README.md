@@ -1,11 +1,9 @@
 # smt-solver
 
-Simple SMT-like solver for linear integer arithmetic
+Zero-dependency Python implementation.
 
 ## Usage
 
 ```bash
-python3 smt_solver.py --help
+python3 smt_solver.py
 ```
-
-Zero dependencies. Python 3.8+.
